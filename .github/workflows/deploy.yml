@@ -1,0 +1,58 @@
+# Build the Tailwind CSS on GitHub and sync the static files to the server.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   DEPLOY_HOST         server IP or hostname
+#   DEPLOY_SSH_KEY      private half of the dedicated deploy key (see deploy/README.md)
+#   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan <server>` so the host key is pinned
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build CSS
+        run: |
+          rm -rf node_modules
+          npm ci
+          npx @tailwindcss/cli -i ./src/input.css -o ./src/css/tailwind.css --minify
+
+      - name: Collect site files
+        run: |
+          mkdir -p _site
+          rsync -a \
+            --exclude='.git*' --exclude='.github' --exclude='_site' \
+            --exclude='node_modules' --exclude='deploy' \
+            --exclude='package*.json' --exclude='*.md' --exclude='LICENSE' \
+            --exclude='*.backup' --exclude='.DS_Store' \
+            ./ _site/
+
+      - name: Sync to server
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The key is locked with rrsync to the site folder, so "/" here means that folder.
+          rsync -az --delete --checksum \
+            -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes" \
+            _site/ deploy@"$HOST":/
