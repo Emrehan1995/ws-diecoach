@@ -4,6 +4,10 @@
 #   DEPLOY_HOST         server IP or hostname
 #   DEPLOY_SSH_KEY      private half of the dedicated deploy key (see deploy/README.md)
 #   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan <server>` so the host key is pinned
+#
+# The build job installs npm packages but never sees the deploy secrets. The deploy job
+# holds the SSH key but runs no third-party package code: it only downloads the built site
+# and rsyncs it. Actions are pinned to full commit SHAs (the tag is in the comment).
 name: Deploy
 
 on:
@@ -15,22 +19,25 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
+permissions:
+  contents: read
 
-      - uses: actions/setup-node@v4
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
 
       - name: Build CSS
         run: |
-          rm -rf node_modules
-          npm ci
-          npx @tailwindcss/cli -i ./src/input.css -o ./src/css/tailwind.css --minify
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install @tailwindcss/cli -i ./src/input.css -o ./src/css/tailwind.css --minify
 
       - name: Collect site files
         run: |
@@ -41,6 +48,22 @@ jobs:
             --exclude='package*.json' --exclude='*.md' --exclude='LICENSE' \
             --exclude='*.backup' --exclude='.DS_Store' \
             ./ _site/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site
+          path: _site/
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: site
+          path: _site/
 
       - name: Sync to server
         env:
@@ -56,3 +79,4 @@ jobs:
           rsync -az --delete --checksum \
             -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes" \
             _site/ deploy@"$HOST":/
+          rm -f ~/.ssh/deploy_key
