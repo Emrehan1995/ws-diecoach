@@ -1,8 +1,8 @@
 # Auto-deploy on push (paulomat.com)
 
 Every push to `main` runs `.github/workflows/deploy.yml`: GitHub builds the Tailwind CSS,
-collects the site files (no `node_modules`, docs or backups) and rsyncs them to the folder
-Caddy serves. Files removed from the repo are removed from the server too. No container restart
+collects the site files (no `node_modules`, docs or backups) and rsyncs them to
+`/var/www/paulomat.com/public`, the folder the `paulomat-web` nginx container serves. Files removed from the repo are removed from the server too. No container restart
 is needed; Caddy serves the new files immediately.
 
 ## One-time setup
@@ -13,7 +13,7 @@ Uses the same `deploy` user as louisefirtin.com (create it with `adduser --disab
 if it doesn't exist yet). Replace `SITE_DIR` with the folder Caddy serves for paulomat.com.
 
 ```bash
-SITE_DIR=/srv/www/paulomat.com          # the folder in the Caddyfile's `root` for paulomat.com
+SITE_DIR=/var/www/paulomat.com/public   # served by the paulomat-web nginx container
 chown -R deploy:deploy "$SITE_DIR"
 
 ssh-keygen -t ed25519 -N "" -C "github-actions-ws-diecoach" -f /root/diecoach-deploy-key
@@ -26,8 +26,8 @@ chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/
 ssh-keyscan -t ed25519 <server-ip>
 ```
 
-Caddy runs in Docker, so `SITE_DIR` must be a folder that is mounted into the `caddy` container
-(it already is if paulomat.com is served today with `file_server`).
+On the Helsinki server Caddy proxies paulomat.com to the `paulomat-web` nginx container, which
+serves `/var/www/paulomat.com/public` from the host, so new files are live as soon as they land.
 
 ### In GitHub (repo Settings > Secrets and variables > Actions)
 
@@ -40,4 +40,4 @@ Caddy runs in Docker, so `SITE_DIR` must be a folder that is mounted into the `c
 ## Adding another static site later (e.g. firnit.com)
 
 Copy `.github/workflows/deploy.yml` and this README into the new repo, make a new key locked
-with `rrsync` to the new site's folder, and add a `file_server` block for the domain in the Caddyfile.
+with `rrsync` to the new site's folder, and point the domain at that folder in the Caddyfile (`file_server`) or a small nginx container.
